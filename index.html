@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Jogo da Memória</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { min-height: 100vh; margin: 0; padding: 24px; display: flex; align-items: center; justify-content: center; font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif; background: linear-gradient(135deg, #eaa866 0%, #00e73a 100%); color: #333; }
+    .game-wrapper { width: min(100%, 760px); padding: 26px; background: rgba(255,255,255,.96); border-radius: 24px; box-shadow: 0 16px 35px rgba(0,0,0,.22); }
+    h1 { text-align: center; color: #d88a00; margin: 0 0 16px; }
+    .stats { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; }
+    .stat-card { min-width: 110px; text-align: center; padding: 9px 18px; border-radius: 30px; background: linear-gradient(135deg,#ffd89b,#c7e9fb); box-shadow: 0 4px 10px rgba(0,0,0,.1); }
+    .stat-label { font-size: 12px; color: #555; }
+    .stat-value { font-size: 25px; font-weight: 700; color: #e76b73; }
+    .message { min-height: 42px; text-align: center; margin: 16px 0; font-weight: 700; color: #764ba2; }
+    .game-board { display: grid; grid-template-columns: repeat(4,1fr); gap: 12px; }
+    .card { aspect-ratio: 1 / 1; border: 0; border-radius: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: clamp(25px, 5vw, 42px); background: linear-gradient(135deg,#ffd89b,#ddb347); box-shadow: 0 6px 12px rgba(0,0,0,.12); transition: transform .2s, background .2s; }
+    .card:hover:not(:disabled) { transform: translateY(-3px); }
+    .card.revealed, .card.matched { background: linear-gradient(135deg,#a8edea,#fed6e3); }
+    .card:disabled { cursor: default; }
+    .card .face { display: none; }
+    .card.revealed .face, .card.matched .face { display: block; }
+    .card .back { color: white; font-weight: 700; }
+    .card.revealed .back, .card.matched .back { display: none; }
+    .card.matched { opacity: .72; }
+    .controls { text-align: center; margin-top: 20px; }
+    .btn { border: 0; border-radius: 24px; padding: 11px 26px; color: white; font-weight: 700; cursor: pointer; background: linear-gradient(135deg,#089f8b,#764ba2); }
+    .btn:hover { filter: brightness(1.06); }
+    @media (max-width: 480px) { body { padding: 10px; } .game-wrapper { padding: 16px; } .game-board { gap: 8px; } .card { border-radius: 9px; } .stat-card { min-width: 88px; padding: 8px 12px; } }
+  </style>
+</head>
+<body>
+  <main class="game-wrapper">
+    <header>
+      <h1>Jogo da Memória</h1>
+      <section class="stats" aria-label="Estatísticas da partida">
+        <div class="stat-card"><div class="stat-label">movimentos</div><div class="stat-value" id="moves">0</div></div>
+        <div class="stat-card"><div class="stat-label">tempo</div><div class="stat-value" id="time">00:00</div></div>
+        <div class="stat-card"><div class="stat-label">encontrados</div><div class="stat-value" id="matches">0</div></div>
+      </section>
+    </header>
+    <p class="message" id="message" aria-live="polite">Encontre todos os pares!</p>
+    <section class="game-board" id="gameBoard" aria-label="Tabuleiro do jogo"></section>
+    <div class="controls"><button class="btn" id="resetBtn" type="button">Novo jogo</button></div>
+  </main>
+  <script>
+    "use strict";
+    const symbols = ["🐰", "🦊", "🐧", "🐔", "🐕", "🦘", "🐼", "🐈‍⬛"];
+    const board = document.getElementById("gameBoard");
+    const movesDisplay = document.getElementById("moves");
+    const timeDisplay = document.getElementById("time");
+    const matchesDisplay = document.getElementById("matches");
+    const messageDisplay = document.getElementById("message");
+    const resetButton = document.getElementById("resetBtn");
+    let deck = [], firstCard = null, secondCard = null, lockBoard = false;
+    let moves = 0, matches = 0, seconds = 0, timerId = null, started = false;
+    function shuffle(array) {
+      const result = [...array];
+      for (let i = result.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [result[i], result[j]] = [result[j], result[i]];
+      }
+      return result;
+    }
+    function formatTime(value) {
+      return Math.floor(value / 60).toString().padStart(2, "0") + ":" + (value % 60).toString().padStart(2, "0");
+    }
+    function startTimer() {
+      if (timerId !== null) return;
+      timerId = window.setInterval(() => { seconds++; timeDisplay.textContent = formatTime(seconds); }, 1000);
+    }
+    function stopTimer() { if (timerId !== null) { window.clearInterval(timerId); timerId = null; } }
+    function renderBoard() {
+      board.innerHTML = "";
+      deck.forEach((symbol, index) => {
+        const button = document.createElement("button");
+        button.type = "button"; button.className = "card";
+        button.setAttribute("aria-label", "Carta " + (index + 1) + ", fechada");
+        button.innerHTML = '<span class="back" aria-hidden="true">?</span><span class="face" aria-hidden="true"></span>';
+        button.querySelector(".face").textContent = symbol;
+        button.addEventListener("click", () => revealCard(index, button));
+        board.appendChild(button);
+      });
+    }
+    function resetTurn() { firstCard = null; secondCard = null; lockBoard = false; }
+    function revealCard(index, element) {
+      if (lockBoard || element.classList.contains("revealed") || element.classList.contains("matched")) return;
+      if (!started) { started = true; startTimer(); }
+      element.classList.add("revealed"); element.setAttribute("aria-label", "Carta " + (index + 1) + ", " + deck[index]);
+      if (firstCard === null) { firstCard = { index, element, symbol: deck[index] }; return; }
+      secondCard = { index, element, symbol: deck[index] }; moves++; movesDisplay.textContent = moves; lockBoard = true;
+      if (firstCard.symbol === secondCard.symbol) {
+        firstCard.element.classList.add("matched"); secondCard.element.classList.add("matched");
+        firstCard.element.disabled = true; secondCard.element.disabled = true;
+        matches++; matchesDisplay.textContent = matches; resetTurn();
+        if (matches === symbols.length) { stopTimer(); messageDisplay.textContent = "Parabéns! Você venceu em " + moves + " movimentos e " + formatTime(seconds) + "."; }
+      } else {
+        window.setTimeout(() => { firstCard.element.classList.remove("revealed"); secondCard.element.classList.remove("revealed"); resetTurn(); }, 800);
+      }
+    }
+    function newGame() {
+      stopTimer(); deck = shuffle([...symbols, ...symbols]);
+      moves = 0; matches = 0; seconds = 0; firstCard = null; secondCard = null;
+      lockBoard = false; started = false;
+      movesDisplay.textContent = "0"; matchesDisplay.textContent = "0"; timeDisplay.textContent = "00:00";
+      messageDisplay.textContent = "Encontre todos os pares!"; renderBoard();
+    }
+    resetButton.addEventListener("click", newGame); newGame();
+  </script>
+</body>
+</html>
